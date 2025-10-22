@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Prayer Times Display</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #111;
+      color: #fff;
+      margin: 0;
+      padding: 20px;
+    }
+    .container {
+      max-width: 800px;
+      margin: 0 auto;
+      text-align: center;
+    }
+    .current-date {
+      font-size: 2em;
+      margin-bottom: 10px;
+    }
+    .times {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 10px;
+      margin-bottom: 30px;
+    }
+    .times .prayer {
+      background: #222;
+      padding: 20px;
+      border-radius: 8px;
+    }
+    .times .prayer h3 {
+      margin: 0 0 10px 0;
+      font-size: 1.2em;
+    }
+    .times .prayer .time {
+      font-size: 1.5em;
+    }
+    .countdown {
+      font-size: 3em;
+      margin-bottom: 40px;
+    }
+    .next-day {
+      background: #333;
+      padding: 15px;
+      border-radius: 8px;
+    }
+    .next-day h4 {
+      margin-top: 0;
+    }
+    .island-selector {
+      margin-bottom: 20px;
+    }
+    .island-selector select {
+      font-size: 1em;
+      padding: 5px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="island-selector">
+      Island:
+      <select id="islandSelect">
+        <option value="male">Malé</option>
+        <!-- add other islands as needed -->
+      </select>
+    </div>
+    <div class="current-date" id="currentDate">–</div>
+    <div class="times" id="todayTimes">
+      <!-- prayer times will be injected here -->
+    </div>
+    <div class="countdown" id="countdown">Loading…</div>
+    <div class="next-day" id="tomorrowTimes">
+      <h4>Tomorrow’s Times</h4>
+      <div id="tomorrowList">–</div>
+    </div>
+  </div>
+
+  <script>
+    const islandSelect = document.getElementById('islandSelect');
+    const currentDateEl = document.getElementById('currentDate');
+    const todayTimesEl = document.getElementById('todayTimes');
+    const countdownEl = document.getElementById('countdown');
+    const tomorrowListEl = document.getElementById('tomorrowList');
+
+    let timesToday = {};
+    let timesTomorrow = {};
+
+    function fetchTimes(island) {
+      // Adjust URL as needed if the website uses island parameter
+      const url = `https://namaadhuvaguthu.com/dv?island=${encodeURIComponent(island)}`;
+      return fetch(url)
+        .then(resp => resp.text())
+        .then(html => {
+          // parse HTML to extract times
+          const parser = new DOMParser();
+          const doc = parser.parseFromString(html, 'text/html');
+          const dateLine = doc.querySelector('h3')?.textContent.trim(); // e.g. “22 October 2025”
+          currentDateEl.textContent = dateLine || '';
+
+          // The times are in list items maybe; here we pick by scanning the text (adjust if markup changes)
+          const timesNodes = doc.body.textContent.match(/[\u0780-\u07B0\u0020\u0030-\u0039\:]+/g);
+          // This is naive; you'd refine by selecting the exact elements.
+          // For example for Malé today these times: 04:37 05:49 11:55 15:11 17:53 19:05 :contentReference[oaicite:1]{index=1}
+          // Map them to prayers:
+          const labels = ['Fajr','Dhuhr','Asr','Maghrib','Isha'];
+          if (timesNodes && timesNodes.length >= 5) {
+            timesToday = {};
+            labels.forEach((lab,i) => {
+              timesToday[lab] = timesNodes[i];
+            });
+          }
+
+          // For tomorrow – you would need to adjust the URL / parsing if data is available
+          // As fallback we simply duplicate today
+          timesTomorrow = {...timesToday};
+
+          renderTimes();
+          startCountdown();
+        })
+        .catch(err => {
+          console.error('Failed to fetch times:', err);
+        });
+    }
+
+    function renderTimes() {
+      todayTimesEl.innerHTML = '';
+      for (const [prayer, time] of Object.entries(timesToday)) {
+        const div = document.createElement('div');
+        div.classList.add('prayer');
+        div.innerHTML = `<h3>${prayer}</h3><div class="time">${time}</div>`;
+        todayTimesEl.appendChild(div);
+      }
+
+      tomorrowListEl.innerHTML = '';
+      for (const [prayer, time] of Object.entries(timesTomorrow)) {
+        const p = document.createElement('p');
+        p.textContent = `${prayer}: ${time}`;
+        tomorrowListEl.appendChild(p);
+      }
+    }
+
+    function startCountdown() {
+      function update() {
+        const now = new Date();
+        let nextPrayerTime = null;
+        let nextPrayerName = '';
+        for (const [prayer, timeStr] of Object.entries(timesToday)) {
+          const [h,m] = timeStr.split(':').map(Number);
+          const prayerDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);
+          if (prayerDate > now) {
+            nextPrayerTime = prayerDate;
+            nextPrayerName = prayer;
+            break;
+          }
+        }
+        if (!nextPrayerTime) {
+          // all today's passed → next is tomorrow's Fajr
+          const t = timesTomorrow['Fajr'].split(':').map(Number);
+          nextPrayerTime = new Date(now.getFullYear(), now.getMonth(), now.getDate()+1, t[0], t[1]);
+          nextPrayerName = 'Fajr';
+        }
+        const diffMs = nextPrayerTime - now;
+        const diffH = Math.floor(diffMs / (1000 * 60 * 60));
+        const diffM = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+        const diffS = Math.floor((diffMs % (1000 * 60)) / 1000);
+        countdownEl.textContent = `Next: ${nextPrayerName} in ${diffH}h ${diffM}m ${diffS}s`;
+      }
+      update();
+      setInterval(update, 1000);
+    }
+
+    islandSelect.addEventListener('change', () => {
+      fetchTimes(islandSelect.value);
+    });
+
+    // initial load
+    fetchTimes(islandSelect.value);
+  </script>
+</body>
+</html>
